@@ -25,7 +25,11 @@ def main():
         if os.path.exists(args.output) and os.path.samefile(args.input, args.output):
             parser.error("--input and --output are the same file, choose a different --output")
         from src.input_handlers.json_handler import JsonInputHandler
-        handler = JsonInputHandler(args.input)
+        try:
+            handler = JsonInputHandler(args.input)
+        except json.JSONDecodeError as exc:
+            print(f"Error: Invalid JSON at line {exc.lineno}, column {exc.colno}", file=sys.stderr)
+            sys.exit(1)
     elif args.mode == 'folder':
         if not os.path.exists(args.input):
             print(f"Error: Input directory {args.input} not found.")

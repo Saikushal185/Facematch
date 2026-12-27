@@ -16,11 +16,13 @@ class ProcessingTest(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.output = self.folder / "result.json"
         self.engine = Mock()
+        self.create_engine = Mock(return_value=self.engine)
+        self.boto3 = Mock()
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         self.enterContext(redirect_stdout(self.stdout))
         self.enterContext(redirect_stderr(self.stderr))
         self.enterContext(patch.dict(sys.modules, {
-            "src.core.engine": Mock(VerificationEngine=lambda: self.engine),
+            "src.core.engine": Mock(VerificationEngine=self.create_engine),
         }))
         self.enterContext(patch.object(sys, "argv", [
             "main.py", "--mode", "folder", "--input", str(self.folder),
@@ -39,14 +41,39 @@ class ProcessingTest(unittest.TestCase):
             "comparison_matrix": [{"role": "CoApplicant1"}],
             "applicants": applicants,
         }))
+        self.run_manifest(manifest)
+
+    def run_manifest(self, manifest):
         with patch.object(handlers, "json_handler", None, create=True), patch.dict(
-            sys.modules, {"boto3": Mock(), "dotenv": Mock()}
+            sys.modules, {"boto3": self.boto3, "dotenv": Mock()}
         ), patch.object(sys, "argv", [
             "main.py", "--mode", "json", "--input", str(manifest),
             "--output", str(self.output),
         ]):
             sys.modules.pop("src.input_handlers.json_handler", None)
             main()
+
+    def test_invalid_json_reports_location_before_processing(self):
+        manifest = self.folder / "case.json"
+        contents = b'{\n  "applicants": [}\n'
+        manifest.write_bytes(contents)
+        previous = b'{"previous": true}\n'
+        self.output.write_bytes(previous)
+
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_manifest(manifest)
+
+        self.assertTrue(stopped.exception.code)
+        error = self.stderr.getvalue()
+        self.assertIn("Invalid JSON", error)
+        self.assertIn("line 2, column 18", error)
+        self.assertNotIn("Traceback", error)
+        self.assertNotIn("applicants", error)
+        self.assertEqual(manifest.read_bytes(), contents)
+        self.assertEqual(self.output.read_bytes(), previous)
+        self.assertFalse((self.folder / "dataset").exists())
+        self.boto3.client.assert_not_called()
+        self.create_engine.assert_not_called()
 
     def assert_no_json_applicants(self, applicants):
         with self.assertRaises(SystemExit) as stopped:
